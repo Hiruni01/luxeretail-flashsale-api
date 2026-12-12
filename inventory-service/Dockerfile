@@ -10,5 +10,5 @@ RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 WORKDIR /app
 COPY --from=build --chown=appuser:appgroup /app/target/flashsale-api-0.0.1-SNAPSHOT.jar app.jar
 USER appuser
-EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "app.jar"]
+EXPOSE 8081
+ENTRYPOINT ["java", "-Xms64m", "-Xmx128m", "-jar", "app.jar"]

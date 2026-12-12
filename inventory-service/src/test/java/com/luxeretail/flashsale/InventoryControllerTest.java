@@ -1,9 +1,7 @@
 package com.luxeretail.flashsale;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.luxeretail.flashsale.model.Order;
 import com.luxeretail.flashsale.model.Product;
-import com.luxeretail.flashsale.repository.OrderRepository;
 import com.luxeretail.flashsale.repository.ProductRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,12 +16,13 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @AutoConfigureMockMvc
 @SpringBootTest
-class FlashSaleControllerTest {
+class InventoryControllerTest {
 
 	@Autowired
 	private MockMvc mockMvc;
@@ -32,14 +31,10 @@ class FlashSaleControllerTest {
 	private ProductRepository productRepository;
 
 	@Autowired
-	private OrderRepository orderRepository;
-
-	@Autowired
 	private ObjectMapper objectMapper;
 
 	@BeforeEach
 	void cleanDatabase() {
-		orderRepository.deleteAll();
 		productRepository.deleteAll();
 	}
 
@@ -51,28 +46,40 @@ class FlashSaleControllerTest {
 	}
 
 	@Test
-	void creatingOrderDeductsStockAndCalculatesTotal() throws Exception {
-		Product product = productRepository.save(new Product("Luxury bag", 125.50, 5));
-		String request = objectMapper.writeValueAsString(Map.of("productId", product.getId(), "quantity", 2));
+	void creatingProductReturnsCreated() throws Exception {
+		String request = objectMapper.writeValueAsString(
+				Map.of("name", "Luxury bag", "price", 125.50, "stock", 5));
 
-		mockMvc.perform(post("/api/orders")
+		mockMvc.perform(post("/api/inventory")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(request))
 				.andExpect(status().isCreated())
-				.andExpect(jsonPath("$.totalPrice").value(251.0));
+				.andExpect(jsonPath("$.name").value("Luxury bag"))
+				.andExpect(jsonPath("$.price").value(125.50))
+				.andExpect(jsonPath("$.stock").value(5));
 
-		assertThat(productRepository.findById(product.getId()).orElseThrow().getStock()).isEqualTo(3);
-		assertThat(orderRepository.findAll()).hasSize(1);
+		assertThat(productRepository.findAll()).hasSize(1);
 	}
 
 	@Test
-	void orderQuantityGreaterThanStockReturnsConflict() throws Exception {
-		Product product = productRepository.save(new Product("Luxury watch", 250.0, 1));
-		String request = objectMapper.writeValueAsString(Map.of("productId", product.getId(), "quantity", 2));
+	void deductingStockReturnsUpdatedProduct() throws Exception {
+		Product product = productRepository.save(new Product("Luxury bag", 125.50, 5));
 
-		mockMvc.perform(post("/api/orders")
-						.contentType(MediaType.APPLICATION_JSON)
-						.content(request))
+		mockMvc.perform(put("/api/inventory/{id}/deduct", product.getId())
+						.param("qty", "2"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(product.getId()))
+				.andExpect(jsonPath("$.stock").value(3));
+
+		assertThat(productRepository.findById(product.getId()).orElseThrow().getStock()).isEqualTo(3);
+	}
+
+	@Test
+	void quantityGreaterThanStockReturnsConflict() throws Exception {
+		Product product = productRepository.save(new Product("Luxury watch", 250.0, 1));
+
+		mockMvc.perform(put("/api/inventory/{id}/deduct", product.getId())
+						.param("qty", "2"))
 				.andExpect(status().isConflict());
 
 		assertThat(productRepository.findById(product.getId()).orElseThrow().getStock()).isEqualTo(1);
