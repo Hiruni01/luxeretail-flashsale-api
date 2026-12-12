@@ -1,0 +1,65 @@
+services:
+  inventory-service:
+    build: ./inventory-service
+    environment:
+      DB_URL: "${DB_URL:-jdbc:h2:mem:inventorydb}"
+      DB_USER: "${DB_USER:-sa}"
+      DB_PASSWORD: "${DB_PASSWORD:-}"
+    networks:
+      - luxeretail-net
+
+  payment-service:
+    build: ./payment-service
+    environment:
+      DB_URL: "${DB_URL:-jdbc:h2:mem:paymentdb}"
+      DB_USER: "${DB_USER:-sa}"
+      DB_PASSWORD: "${DB_PASSWORD:-}"
+    networks:
+      - luxeretail-net
+
+  notification-service:
+    build: ./notification-service
+    environment:
+      DB_URL: "${DB_URL:-jdbc:h2:mem:notificationdb}"
+      DB_USER: "${DB_USER:-sa}"
+      DB_PASSWORD: "${DB_PASSWORD:-}"
+    networks:
+      - luxeretail-net
+
+  order-service:
+    build: ./order-service
+    depends_on:
+      - inventory-service
+      - payment-service
+      - notification-service
+    environment:
+      DB_URL: "${DB_URL:-jdbc:h2:mem:orderdb}"
+      DB_USER: "${DB_USER:-sa}"
+      DB_PASSWORD: "${DB_PASSWORD:-}"
+      INVENTORY_URL: "http://inventory-service:8081"
+      PAYMENT_URL: "http://payment-service:8083"
+      NOTIFICATION_URL: "http://notification-service:8084"
+    networks:
+      - luxeretail-net
+
+  api-gateway:
+    build: ./api-gateway
+    ports:
+      - "8080:8080"
+    depends_on:
+      - inventory-service
+      - order-service
+      - payment-service
+      - notification-service
+    environment:
+      INVENTORY_URL: "http://inventory-service:8081"
+      ORDER_URL: "http://order-service:8082"
+      PAYMENT_URL: "http://payment-service:8083"
+      NOTIFICATION_URL: "http://notification-service:8084"
+    networks:
+      - luxeretail-net
+
+networks:
+  luxeretail-net:
+    name: luxeretail-net
+    driver: bridge
