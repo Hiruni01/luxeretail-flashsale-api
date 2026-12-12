@@ -9,7 +9,8 @@ on:
 
 permissions:
   contents: read
-  security-events: write 
+  security-events: write
+
 env:
   JAVA_VERSION: '17'
   JAVA_DISTRIBUTION: 'temurin'
@@ -57,7 +58,6 @@ jobs:
           path: ${{ matrix.service }}/target/*.jar
           retention-days: 7
 
-
   code-quality:
     name: SonarCloud gate (${{ matrix.service }})
     needs: build-test
@@ -74,7 +74,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   
+          fetch-depth: 0
+
       - uses: actions/setup-java@v4
         with:
           java-version: ${{ env.JAVA_VERSION }}
@@ -88,7 +89,7 @@ jobs:
           key: sonar-${{ runner.os }}
           restore-keys: sonar-${{ runner.os }}
 
-     - name: Analyse and wait for quality gate
+      - name: Analyse and wait for quality gate
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_ORG: ${{ vars.SONAR_ORGANIZATION }}
@@ -98,7 +99,7 @@ jobs:
             echo "::error::SONAR_TOKEN or SONAR_ORGANIZATION is missing."
             exit 1
           fi
-          ./mvnw -B --no-transfer-progress \
+          ./mvnw -B --no-transfer-progress verify \
             org.sonarsource.scanner.maven:sonar-maven-plugin:5.1.0.4751:sonar \
             -Dsonar.host.url=https://sonarcloud.io \
             -Dsonar.organization="$SONAR_ORG" \
