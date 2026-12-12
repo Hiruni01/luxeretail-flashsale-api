@@ -38,6 +38,9 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
           cache: maven
 
+      - name: Make Maven wrapper executable
+        run: chmod +x ${{ matrix.service }}/mvnw
+
       - name: Maven build and unit tests
         working-directory: ${{ matrix.service }}
         run: ./mvnw -B --no-transfer-progress clean verify
@@ -89,6 +92,9 @@ jobs:
           key: sonar-${{ runner.os }}
           restore-keys: sonar-${{ runner.os }}
 
+      - name: Make Maven wrapper executable
+        run: chmod +x ${{ matrix.service }}/mvnw
+
       - name: Analyse and wait for quality gate
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -136,6 +142,9 @@ jobs:
           path: ~/.m2/repository/org/owasp/dependency-check-data
           key: nvd-${{ runner.os }}-${{ github.run_id }}
           restore-keys: nvd-${{ runner.os }}-
+
+      - name: Make Maven wrapper executable
+        run: chmod +x ${{ matrix.service }}/mvnw
 
       - name: Scan dependencies (fail on CVSS >= 7)
         env:
