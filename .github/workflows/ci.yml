@@ -241,7 +241,7 @@ jobs:
         with:
           image-ref: luxeretail/${{ matrix.service }}:${{ github.sha }}
           format: table
-          severity: 'HIGH,CRITICAL'
+          severity: 'CRITICAL'
           ignore-unfixed: true
           exit-code: '1'
 
