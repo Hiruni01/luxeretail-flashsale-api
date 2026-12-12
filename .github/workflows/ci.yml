@@ -151,13 +151,20 @@ jobs:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
         working-directory: ${{ matrix.service }}
         run: |
+          MVN_CMD="mvn"
+          if ! command -v mvn >/dev/null 2>&1; then
+            chmod +x ./mvnw
+            MVN_CMD="./mvnw"
+          fi
+
           EXTRA=""
           if [ -n "$NVD_API_KEY" ]; then
             EXTRA="-DnvdApiKey=$NVD_API_KEY"
           else
             echo "::warning::NVD_API_KEY not set - NVD downloads are rate limited and this job will be slow."
           fi
-          ./mvnw -B --no-transfer-progress \
+
+          $MVN_CMD -B --no-transfer-progress \
             org.owasp:dependency-check-maven:12.1.0:check \
             -DfailBuildOnCVSS=7 \
             -DassemblyAnalyzerEnabled=false \
