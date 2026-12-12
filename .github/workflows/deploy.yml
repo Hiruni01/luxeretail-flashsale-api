@@ -1,14 +1,3 @@
-# Continuous deployment to Amazon ECS Fargate.
-#
-# Runs only after CI (build + Sonar gate + OWASP + Trivy) has passed on main,
-# so no unscanned image can ever reach production.
-#
-# Authentication uses GitHub OIDC -> IAM role assumption. There are NO
-# long-lived AWS access keys stored in this repository.
-#
-# Deployment is a rolling update with minimumHealthyPercent=100, so old tasks
-# are only drained once new tasks pass ALB health checks => zero downtime.
-
 name: Deploy
 
 on:
@@ -25,7 +14,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write        # required for OIDC federation to AWS
+  id-token: write       
 
 env:
   AWS_REGION: ${{ vars.AWS_REGION }}
@@ -97,8 +86,6 @@ jobs:
           docker push "$REGISTRY/$REPO:latest"
           echo "IMAGE=$REGISTRY/$REPO:$IMAGE_TAG" >> "$GITHUB_ENV"
 
-      # Defence in depth: the registry image is scanned again before it is
-      # wired into a task definition.
       - name: Trivy scan of the pushed image
         if: steps.filter.outputs.skip == 'false'
         uses: aquasecurity/trivy-action@0.35.0
