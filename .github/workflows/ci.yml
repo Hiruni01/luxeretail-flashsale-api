@@ -88,23 +88,23 @@ jobs:
           key: sonar-${{ runner.os }}
           restore-keys: sonar-${{ runner.os }}
 
-      - name: Analyse and wait for quality gate
+     - name: Analyse and wait for quality gate
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_ORG: ${{ vars.SONAR_ORGANIZATION }}
         working-directory: ${{ matrix.service }}
         run: |
-          if [ -z "$SONAR_TOKEN" ]; then
-            echo "::warning::SONAR_TOKEN not set - skipping SonarCloud analysis."
-            echo "Add the secret SONAR_TOKEN and the variable SONAR_ORGANIZATION to enable the quality gate."
-            exit 0
+          if [ -z "$SONAR_TOKEN" ] || [ -z "$SONAR_ORG" ]; then
+            echo "::error::SONAR_TOKEN or SONAR_ORGANIZATION is missing."
+            exit 1
           fi
-          ./mvnw -B --no-transfer-progress verify \
+          ./mvnw -B --no-transfer-progress \
             org.sonarsource.scanner.maven:sonar-maven-plugin:5.1.0.4751:sonar \
             -Dsonar.host.url=https://sonarcloud.io \
             -Dsonar.organization="$SONAR_ORG" \
             -Dsonar.projectKey="${SONAR_ORG}_luxeretail-${{ matrix.service }}" \
             -Dsonar.projectName="luxeretail-${{ matrix.service }}" \
+            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml \
             -Dsonar.qualitygate.wait=true
 
   dependency-check:
