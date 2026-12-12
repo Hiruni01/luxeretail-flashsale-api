@@ -164,7 +164,8 @@ jobs:
             echo "::warning::NVD_API_KEY not set - NVD downloads are rate limited and this job will be slow."
           fi
 
-          $MVN_CMD -B --no-transfer-progress \
+          $MVN_CMD -o -B --no-transfer-progress \
+            -Dmaven.repo.local="$HOME/.m2/repository" \
             org.owasp:dependency-check-maven:12.1.0:check \
             -DfailBuildOnCVSS=7 \
             -DassemblyAnalyzerEnabled=false \
