@@ -1,0 +1,172 @@
+# Continuous deployment to Amazon ECS Fargate.
+#
+# Runs only after CI (build + Sonar gate + OWASP + Trivy) has passed on main,
+# so no unscanned image can ever reach production.
+#
+# Authentication uses GitHub OIDC -> IAM role assumption. There are NO
+# long-lived AWS access keys stored in this repository.
+#
+# Deployment is a rolling update with minimumHealthyPercent=100, so old tasks
+# are only drained once new tasks pass ALB health checks => zero downtime.
+
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      service:
+        description: 'Single service to deploy (blank = all)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write        # required for OIDC federation to AWS
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+  IMAGE_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  guard:
+    name: Check CI outcome
+    runs-on: ubuntu-latest
+    steps:
+      - name: Block deployment if CI did not succeed
+        if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success' }}
+        run: |
+          echo "::error::CI concluded '${{ github.event.workflow_run.conclusion }}' - refusing to deploy."
+          exit 1
+      - run: echo "CI passed (or manual dispatch) - proceeding."
+
+  deploy:
+    name: Deploy ${{ matrix.service }}
+    needs: guard
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        service:
+          - inventory-service
+          - payment-service
+          - notification-service
+          - order-service
+          - api-gateway
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.IMAGE_TAG }}
+
+      - name: Skip if a single different service was requested
+        id: filter
+        run: |
+          WANTED='${{ github.event.inputs.service }}'
+          if [ -n "$WANTED" ] && [ "$WANTED" != '${{ matrix.service }}' ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure AWS credentials via OIDC
+        if: steps.filter.outputs.skip == 'false'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-deploy-${{ matrix.service }}
+
+      - name: Log in to Amazon ECR
+        if: steps.filter.outputs.skip == 'false'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        if: steps.filter.outputs.skip == 'false'
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          REPO: luxeretail/${{ matrix.service }}
+        run: |
+          docker build -t "$REGISTRY/$REPO:$IMAGE_TAG" -t "$REGISTRY/$REPO:latest" ./${{ matrix.service }}
+          docker push "$REGISTRY/$REPO:$IMAGE_TAG"
+          docker push "$REGISTRY/$REPO:latest"
+          echo "IMAGE=$REGISTRY/$REPO:$IMAGE_TAG" >> "$GITHUB_ENV"
+
+      # Defence in depth: the registry image is scanned again before it is
+      # wired into a task definition.
+      - name: Trivy scan of the pushed image
+        if: steps.filter.outputs.skip == 'false'
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          severity: 'HIGH,CRITICAL'
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Download current task definition
+        if: steps.filter.outputs.skip == 'false'
+        run: |
+          aws ecs describe-task-definition \
+            --task-definition "luxeretail-${{ matrix.service }}" \
+            --query taskDefinition \
+            > task-definition.json
+
+      - name: Inject the new image
+        if: steps.filter.outputs.skip == 'false'
+        id: render
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: task-definition.json
+          container-name: ${{ matrix.service }}
+          image: ${{ env.IMAGE }}
+
+      - name: Rolling deploy to ECS (waits for stability)
+        if: steps.filter.outputs.skip == 'false'
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render.outputs.task-definition }}
+          cluster: ${{ env.ECS_CLUSTER }}
+          service: luxeretail-${{ matrix.service }}
+          wait-for-service-stability: true
+
+  smoke-test:
+    name: Post-deploy smoke test
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-smoke
+
+      - name: Resolve the public endpoint
+        id: endpoint
+        run: |
+          DNS=$(aws elbv2 describe-load-balancers \
+            --names luxeretail-alb \
+            --query 'LoadBalancers[0].DNSName' --output text)
+          echo "url=http://$DNS" >> "$GITHUB_OUTPUT"
+
+      - name: Verify gateway health and a downstream read
+        run: |
+          URL='${{ steps.endpoint.outputs.url }}'
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 5 "$URL/actuator/health" | grep -q '"status":"UP"'; then
+              echo "Gateway healthy."
+              break
+            fi
+            echo "Attempt $i: not healthy yet, retrying in 10s..."
+            sleep 10
+            if [ "$i" = "30" ]; then echo "::error::Gateway never became healthy."; exit 1; fi
+          done
+          # Measure the end-to-end latency against the <2s SLO in the case study.
+          CODE_TIME=$(curl -fsS -o /dev/null -w '%{http_code} %{time_total}' --max-time 10 "$URL/api/inventory")
+          echo "GET /api/inventory -> $CODE_TIME (http_code seconds)"

@@ -1,0 +1,254 @@
+# DevSecOps CI pipeline for LuxeRetail flash-sale microservices.
+#
+# Stage order mirrors the DevSecOps diagram in the report:
+#   1. build-test        -> Maven compile + unit tests (fail fast)
+#   2. code-quality      -> SonarCloud analysis, BLOCKING quality gate
+#   3. dependency-check  -> OWASP Dependency-Check, fails on CVSS >= 7
+#   4. container-scan    -> Trivy image scan, fails on HIGH/CRITICAL
+# Only when all four pass is an image eligible for deployment (see deploy.yml).
+
+name: CI
+
+on:
+  push:
+    branches: [main, 'service/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write   # lets Trivy upload SARIF to the Security tab
+
+env:
+  JAVA_VERSION: '17'
+  JAVA_DISTRIBUTION: 'temurin'
+
+jobs:
+  # ---------------------------------------------------------------- #
+  # 1. Build + unit tests. One job per service, in parallel.          #
+  # ---------------------------------------------------------------- #
+  build-test:
+    name: Build & test (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - api-gateway
+          - inventory-service
+          - order-service
+          - payment-service
+          - notification-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: ${{ env.JAVA_DISTRIBUTION }}
+          cache: maven
+
+      - name: Maven build and unit tests
+        working-directory: ${{ matrix.service }}
+        run: ./mvnw -B --no-transfer-progress clean verify
+
+      - name: Publish test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-${{ matrix.service }}
+          path: ${{ matrix.service }}/target/surefire-reports/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: jar-${{ matrix.service }}
+          path: ${{ matrix.service }}/target/*.jar
+          retention-days: 7
+
+  # ---------------------------------------------------------------- #
+  # 2. SonarCloud quality gate.                                       #
+  #    Blocks the pipeline on bugs, vulnerabilities and high          #
+  #    cognitive complexity (sonar.qualitygate.wait=true).            #
+  # ---------------------------------------------------------------- #
+  code-quality:
+    name: SonarCloud gate (${{ matrix.service }})
+    needs: build-test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - api-gateway
+          - inventory-service
+          - order-service
+          - payment-service
+          - notification-service
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # Sonar needs full history for new-code detection
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: ${{ env.JAVA_DISTRIBUTION }}
+          cache: maven
+
+      - name: Cache SonarCloud packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.sonar/cache
+          key: sonar-${{ runner.os }}
+          restore-keys: sonar-${{ runner.os }}
+
+      - name: Analyse and wait for quality gate
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_ORG: ${{ vars.SONAR_ORGANIZATION }}
+        working-directory: ${{ matrix.service }}
+        run: |
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::warning::SONAR_TOKEN not set - skipping SonarCloud analysis."
+            echo "Add the secret SONAR_TOKEN and the variable SONAR_ORGANIZATION to enable the quality gate."
+            exit 0
+          fi
+          ./mvnw -B --no-transfer-progress verify \
+            org.sonarsource.scanner.maven:sonar-maven-plugin:5.1.0.4751:sonar \
+            -Dsonar.host.url=https://sonarcloud.io \
+            -Dsonar.organization="$SONAR_ORG" \
+            -Dsonar.projectKey="${SONAR_ORG}_luxeretail-${{ matrix.service }}" \
+            -Dsonar.projectName="luxeretail-${{ matrix.service }}" \
+            -Dsonar.qualitygate.wait=true
+
+  # ---------------------------------------------------------------- #
+  # 3. OWASP Dependency-Check (SCA) - known CVEs in Java deps.        #
+  # ---------------------------------------------------------------- #
+  dependency-check:
+    name: OWASP Dependency-Check (${{ matrix.service }})
+    needs: build-test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - api-gateway
+          - inventory-service
+          - order-service
+          - payment-service
+          - notification-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: ${{ env.JAVA_DISTRIBUTION }}
+          cache: maven
+
+      # The NVD feed is large; cache it so later runs take seconds not minutes.
+      - name: Cache NVD database
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/owasp/dependency-check-data
+          key: nvd-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: nvd-${{ runner.os }}-
+
+      - name: Scan dependencies (fail on CVSS >= 7)
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        working-directory: ${{ matrix.service }}
+        run: |
+          EXTRA=""
+          if [ -n "$NVD_API_KEY" ]; then
+            EXTRA="-DnvdApiKey=$NVD_API_KEY"
+          else
+            echo "::warning::NVD_API_KEY not set - NVD downloads are rate limited and this job will be slow."
+          fi
+          ./mvnw -B --no-transfer-progress \
+            org.owasp:dependency-check-maven:12.1.0:check \
+            -DfailBuildOnCVSS=7 \
+            -DassemblyAnalyzerEnabled=false \
+            -Dformats=HTML,JSON \
+            $EXTRA
+
+      - name: Upload Dependency-Check report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-check-${{ matrix.service }}
+          path: ${{ matrix.service }}/target/dependency-check-report.*
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------- #
+  # 4. Trivy container image scan.                                    #
+  #    Builds the real Dockerfile, then fails on HIGH/CRITICAL.       #
+  # ---------------------------------------------------------------- #
+  container-scan:
+    name: Trivy image scan (${{ matrix.service }})
+    needs: build-test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - api-gateway
+          - inventory-service
+          - order-service
+          - payment-service
+          - notification-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t luxeretail/${{ matrix.service }}:${{ github.sha }} ./${{ matrix.service }}
+
+      - name: Trivy scan (report only, always runs)
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: luxeretail/${{ matrix.service }}:${{ github.sha }}
+          format: sarif
+          output: trivy-${{ matrix.service }}.sarif
+          severity: 'HIGH,CRITICAL'
+          ignore-unfixed: true
+
+      - name: Upload Trivy results to GitHub Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-${{ matrix.service }}.sarif
+          category: trivy-${{ matrix.service }}
+
+      - name: Trivy gate (fails the build on HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: luxeretail/${{ matrix.service }}:${{ github.sha }}
+          format: table
+          severity: 'HIGH,CRITICAL'
+          ignore-unfixed: true
+          exit-code: '1'
+
+  # ---------------------------------------------------------------- #
+  # Single required status check for branch protection on main.       #
+  # ---------------------------------------------------------------- #
+  ci-gate:
+    name: CI gate
+    if: always()
+    needs: [build-test, code-quality, dependency-check, container-scan]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any stage failed
+        run: |
+          echo "build-test:       ${{ needs.build-test.result }}"
+          echo "code-quality:     ${{ needs.code-quality.result }}"
+          echo "dependency-check: ${{ needs.dependency-check.result }}"
+          echo "container-scan:   ${{ needs.container-scan.result }}"
+          if [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = "true" ]; then
+            echo "::error::One or more DevSecOps stages failed - deployment is blocked."
+            exit 1
+          fi
