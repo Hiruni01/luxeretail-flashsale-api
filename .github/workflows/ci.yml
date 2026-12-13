@@ -38,12 +38,15 @@ jobs:
           distribution: ${{ env.JAVA_DISTRIBUTION }}
           cache: maven
 
-      - name: Make Maven wrapper executable
-        run: chmod +x ${{ matrix.service }}/mvnw
-
       - name: Maven build and unit tests
         working-directory: ${{ matrix.service }}
-        run: ./mvnw -B --no-transfer-progress clean verify
+        run: |
+          MVN_CMD="mvn"
+          if ! command -v mvn >/dev/null 2>&1; then
+            chmod +x ./mvnw
+            MVN_CMD="./mvnw"
+          fi
+          $MVN_CMD -B --no-transfer-progress clean verify
 
       - name: Publish test report
         if: always()
@@ -92,9 +95,6 @@ jobs:
           key: sonar-${{ runner.os }}
           restore-keys: sonar-${{ runner.os }}
 
-      - name: Make Maven wrapper executable
-        run: chmod +x ${{ matrix.service }}/mvnw
-
       - name: Analyse and wait for quality gate
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -105,7 +105,12 @@ jobs:
             echo "::error::SONAR_TOKEN or SONAR_ORGANIZATION is missing."
             exit 1
           fi
-          ./mvnw -B --no-transfer-progress verify \
+          MVN_CMD="mvn"
+          if ! command -v mvn >/dev/null 2>&1; then
+            chmod +x ./mvnw
+            MVN_CMD="./mvnw"
+          fi
+          $MVN_CMD -B --no-transfer-progress verify \
             org.sonarsource.scanner.maven:sonar-maven-plugin:5.1.0.4751:sonar \
             -Dsonar.host.url=https://sonarcloud.io \
             -Dsonar.organization="$SONAR_ORG" \
@@ -142,9 +147,6 @@ jobs:
           path: ~/.m2/repository/org/owasp/dependency-check-data
           key: nvd-${{ runner.os }}-${{ github.run_id }}
           restore-keys: nvd-${{ runner.os }}-
-
-      - name: Make Maven wrapper executable
-        run: chmod +x ${{ matrix.service }}/mvnw
 
       - name: Scan dependencies (fail on CVSS >= 7)
         env:
