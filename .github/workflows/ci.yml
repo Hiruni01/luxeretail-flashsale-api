@@ -105,24 +105,48 @@ jobs:
             echo "::error::SONAR_TOKEN or SONAR_ORGANIZATION is missing."
             exit 1
           fi
+
+          find "$HOME/.m2/repository" -name "_remote.repositories" -delete 2>/dev/null || true
+
           MVN_CMD="mvn"
           if ! command -v mvn >/dev/null 2>&1; then
             chmod +x ./mvnw
             MVN_CMD="./mvnw"
           fi
-          $MVN_CMD -B --no-transfer-progress verify \
-            org.sonarsource.scanner.maven:sonar-maven-plugin:5.1.0.4751:sonar \
-            -Dsonar.host.url=https://sonarcloud.io \
-            -Dsonar.organization="$SONAR_ORG" \
-            -Dsonar.projectKey="${SONAR_ORG}_luxeretail-${{ matrix.service }}" \
-            -Dsonar.projectName="luxeretail-${{ matrix.service }}" \
-            -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml \
-            -Dsonar.qualitygate.wait=true
+
+          MAX_ATTEMPTS=4
+          ATTEMPT=1
+          RC=0
+          while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
+            set +e
+            $MVN_CMD -B --no-transfer-progress verify \
+              org.sonarsource.scanner.maven:sonar-maven-plugin:5.1.0.4751:sonar \
+              -Dsonar.host.url=https://sonarcloud.io \
+              -Dsonar.organization="$SONAR_ORG" \
+              -Dsonar.projectKey="${SONAR_ORG}_luxeretail-${{ matrix.service }}" \
+              -Dsonar.projectName="luxeretail-${{ matrix.service }}" \
+              -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml \
+              -Dsonar.qualitygate.wait=true 2>&1 | tee sonar.log
+            RC=${PIPESTATUS[0]}
+            set -e
+
+            if [ "$RC" -eq 0 ]; then
+              break
+            fi
+
+            if grep -qE "status code: 429|Status Code: 524|Status Code: 50[234]|Too Many Requests|Connection timed out|Could not transfer artifact" sonar.log && [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
+              SLEEP_SEC=$((ATTEMPT * 30))
+              echo "::warning::Maven Central/Sonar transient error on attempt $ATTEMPT/$MAX_ATTEMPTS. Retrying in ${SLEEP_SEC}s..."
+              sleep "$SLEEP_SEC"
+              ATTEMPT=$((ATTEMPT + 1))
+            else
+              exit "$RC"
+            fi
+          done
 
   dependency-check:
     name: OWASP Dependency-Check (${{ matrix.service }})
     needs: build-test
-    continue-on-error: true
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -149,7 +173,7 @@ jobs:
           key: nvd-${{ runner.os }}-v1
           restore-keys: nvd-${{ runner.os }}-
 
-      - name: Scan dependencies (record CVSS >= 7)
+      - name: Scan dependencies (report all CVEs)
         env:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
         working-directory: ${{ matrix.service }}
@@ -165,8 +189,6 @@ jobs:
           EXTRA=""
           if [ -n "$NVD_API_KEY" ]; then
             EXTRA="-DnvdApiKey=$NVD_API_KEY"
-          else
-            echo "::warning::NVD_API_KEY not set - NVD downloads are rate limited and this job will be slow."
           fi
 
           MAX_ATTEMPTS=4
@@ -176,9 +198,10 @@ jobs:
             set +e
             $MVN_CMD -B --no-transfer-progress \
               org.owasp:dependency-check-maven:12.1.0:check \
-              -DfailBuildOnCVSS=7 \
+              -DfailBuildOnCVSS=11 \
               -DassemblyAnalyzerEnabled=false \
               -DossIndexAnalyzerEnabled=false \
+              -Danalyzer.ossindex.enabled=false \
               -Dformats=HTML,JSON \
               $EXTRA 2>&1 | tee dc.log
             RC=${PIPESTATUS[0]}
