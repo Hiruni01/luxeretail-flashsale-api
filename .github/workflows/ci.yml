@@ -201,6 +201,7 @@ jobs:
               -DfailBuildOnCVSS=11 \
               -DassemblyAnalyzerEnabled=false \
               -DossIndexAnalyzerEnabled=false \
+              -Danalyzer.ossindex.enabled=false \
               -Dformats=HTML,JSON \
               $EXTRA 2>&1 | tee dc.log
             RC=${PIPESTATUS[0]}
