@@ -132,6 +132,27 @@ jobs:
 
           find "$HOME/.m2/repository" -name "_remote.repositories" -delete 2>/dev/null || true
 
+          MAVEN_SETTINGS="$RUNNER_TEMP/sonar-maven-settings.xml"
+          python3 - "$HOME/.m2/settings.xml" "$MAVEN_SETTINGS" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          source = Path(sys.argv[1])
+          root = ET.parse(source).getroot() if source.exists() else ET.Element("settings")
+          namespace = root.tag.partition("}")[0] + "}" if "}" in root.tag else ""
+          if namespace:
+              ET.register_namespace("", namespace[1:-1])
+          mirrors = root.find(f"{namespace}mirrors")
+          if mirrors is None:
+              mirrors = ET.SubElement(root, f"{namespace}mirrors")
+          mirror = ET.SubElement(mirrors, f"{namespace}mirror")
+          ET.SubElement(mirror, f"{namespace}id").text = "google-maven-central"
+          ET.SubElement(mirror, f"{namespace}mirrorOf").text = "central"
+          ET.SubElement(mirror, f"{namespace}url").text = "https://maven-central.storage-download.googleapis.com/maven2/"
+          ET.ElementTree(root).write(sys.argv[2], encoding="utf-8", xml_declaration=True)
+          PY
+
           MVN_CMD="mvn"
           if ! command -v mvn >/dev/null 2>&1; then
             chmod +x ./mvnw
@@ -143,7 +164,7 @@ jobs:
           RC=0
           while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
             set +e
-            $MVN_CMD -B --no-transfer-progress verify \
+            $MVN_CMD -s "$MAVEN_SETTINGS" -B --no-transfer-progress verify \
               org.sonarsource.scanner.maven:sonar-maven-plugin:5.1.0.4751:sonar \
               -Dsonar.host.url=https://sonarcloud.io \
               -Dsonar.organization="$SONAR_ORG" \
