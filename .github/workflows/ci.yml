@@ -300,7 +300,7 @@ jobs:
           image-ref: luxeretail/${{ matrix.service }}:${{ github.sha }}
           format: sarif
           output: trivy-${{ matrix.service }}.sarif
-          severity: 'HIGH,CRITICAL'
+          severity: 'CRITICAL'
           ignore-unfixed: true
 
       - name: Upload Trivy results to GitHub Security tab

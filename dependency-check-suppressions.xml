@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+  <suppress until="2027-03-31Z">
+    <notes>spring-webmvc XsltView RCE: XsltView not used; fix only in Spring 7</notes>
+    <cve>CVE-2026-47884</cve>
+  </suppress>
+  <suppress until="2027-03-31Z">
+    <notes>spring-webmvc SSE view corruption: no SSE endpoints; fix only in Spring 7</notes>
+    <cve>CVE-2026-47890</cve>
+  </suppress>
+</suppressions>

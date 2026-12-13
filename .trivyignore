@@ -1,0 +1,6 @@
+# spring-webmvc XsltView RCE. App renders JSON only and never uses XsltView/XSLT.
+# Fixed only in Spring Framework 7 (Spring Boot 4). Review by 2027-03-31.
+CVE-2026-47884
+# spring-webmvc SSE stream corruption with view rendering. App has no SSE endpoints.
+# Fixed only in Spring Framework 7. Review by 2027-03-31.
+CVE-2026-47890
