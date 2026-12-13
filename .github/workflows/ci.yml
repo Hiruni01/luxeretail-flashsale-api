@@ -41,7 +41,7 @@ jobs:
       - name: Maven build and unit tests
         working-directory: ${{ matrix.service }}
         run: |
-          find "$HOME/.m2/repository" -name "_remote.repositories" -delete 2>/dev/null || true
+          find "$HOME/.m2/repository" \( -name "_remote.repositories" -o -name "*.lastUpdated" \) -delete 2>/dev/null || true
 
           MVN_CMD="mvn"
           if ! command -v mvn >/dev/null 2>&1; then
@@ -54,7 +54,7 @@ jobs:
           RC=0
           while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
             set +e
-            $MVN_CMD -B --no-transfer-progress clean verify 2>&1 | tee mvn.log
+            $MVN_CMD -s maven-settings.xml -B --no-transfer-progress clean verify 2>&1 | tee mvn.log
             RC=${PIPESTATUS[0]}
             set -e
 
@@ -130,7 +130,7 @@ jobs:
             exit 1
           fi
 
-          find "$HOME/.m2/repository" -name "_remote.repositories" -delete 2>/dev/null || true
+          find "$HOME/.m2/repository" \( -name "_remote.repositories" -o -name "*.lastUpdated" \) -delete 2>/dev/null || true
 
           MAVEN_SETTINGS="$RUNNER_TEMP/sonar-maven-settings.xml"
           python3 - "$HOME/.m2/settings.xml" "$MAVEN_SETTINGS" <<'PY'
@@ -223,7 +223,7 @@ jobs:
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
         working-directory: ${{ matrix.service }}
         run: |
-          find "$HOME/.m2/repository" -name "_remote.repositories" -delete 2>/dev/null || true
+          find "$HOME/.m2/repository" \( -name "_remote.repositories" -o -name "*.lastUpdated" \) -delete 2>/dev/null || true
 
           MVN_CMD="mvn"
           if ! command -v mvn >/dev/null 2>&1; then
@@ -241,7 +241,7 @@ jobs:
           RC=0
           while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
             set +e
-            $MVN_CMD -B --no-transfer-progress \
+            $MVN_CMD -s maven-settings.xml -B --no-transfer-progress \
               org.owasp:dependency-check-maven:12.1.0:check \
               -DfailBuildOnCVSS=11 \
               -DassemblyAnalyzerEnabled=false \
