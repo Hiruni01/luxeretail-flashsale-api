@@ -13,8 +13,8 @@
 	<version>0.0.1-SNAPSHOT</version>
 	<properties>
 		<java.version>17</java.version>
-		<tomcat.version>10.1.58</tomcat.version>
-		<postgresql.version>42.7.12</postgresql.version>
+		<tomcat.version>10.1.63</tomcat.version>
+		<postgresql.version>42.7.15</postgresql.version>
 	</properties>
 	<dependencies>
 		<dependency>
