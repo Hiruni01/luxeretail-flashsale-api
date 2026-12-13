@@ -41,12 +41,36 @@ jobs:
       - name: Maven build and unit tests
         working-directory: ${{ matrix.service }}
         run: |
+          find "$HOME/.m2/repository" -name "_remote.repositories" -delete 2>/dev/null || true
+
           MVN_CMD="mvn"
           if ! command -v mvn >/dev/null 2>&1; then
             chmod +x ./mvnw
             MVN_CMD="./mvnw"
           fi
-          $MVN_CMD -B --no-transfer-progress clean verify
+
+          MAX_ATTEMPTS=4
+          ATTEMPT=1
+          RC=0
+          while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
+            set +e
+            $MVN_CMD -B --no-transfer-progress clean verify 2>&1 | tee mvn.log
+            RC=${PIPESTATUS[0]}
+            set -e
+
+            if [ "$RC" -eq 0 ]; then
+              break
+            fi
+
+            if grep -qE "status code: 429|Status Code: 524|Status Code: 50[234]|Too Many Requests|Connection timed out|Could not transfer artifact" mvn.log && [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
+              SLEEP_SEC=$((ATTEMPT * 30))
+              echo "::warning::Maven Central transient error on attempt $ATTEMPT/$MAX_ATTEMPTS. Retrying in ${SLEEP_SEC}s..."
+              sleep "$SLEEP_SEC"
+              ATTEMPT=$((ATTEMPT + 1))
+            else
+              exit "$RC"
+            fi
+          done
 
       - name: Publish test report
         if: always()
