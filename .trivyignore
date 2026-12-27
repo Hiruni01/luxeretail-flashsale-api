@@ -4,3 +4,6 @@ CVE-2026-47884
 # spring-webmvc SSE stream corruption with view rendering. App has no SSE endpoints.
 # Fixed only in Spring Framework 7. Review by 2027-03-31.
 CVE-2026-47890
+
+# Spring MVC functional SSE only; app does not use ServerResponse.sse()
+CVE-2026-59313 exp:2027-03-31
